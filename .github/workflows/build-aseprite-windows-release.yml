@@ -1,0 +1,58 @@
+name: build-aseprite-windows-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Aseprite official tag
+        required: true
+        default: v1.3.18.6
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          submodules: recursive
+      - name: Install Skia
+        shell: bash
+        run: |
+          this_dir=$(cygpath "$GITHUB_WORKSPACE")
+          skia_url=$(source "$this_dir/laf/misc/skia-url.sh" | xargs)
+          skia_file=$(basename "$skia_url")
+          curl --ssl-revoke-best-effort -L -o "$skia_file" "$skia_url"
+          unzip "$skia_file" -d skia
+      - uses: aseprite/get-ninja@main
+      - uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x64
+      - name: Configure
+        shell: bash
+        run: |
+          this_dir=$(cygpath "$GITHUB_WORKSPACE")
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DENABLE_TESTS=OFF \
+            -DENABLE_SCRIPTING=ON \
+            -DENABLE_CCACHE=OFF \
+            -DLAF_BACKEND=skia \
+            -DSKIA_DIR="$this_dir/skia" \
+            -DSKIA_LIBRARY_DIR="$this_dir/skia/out/Release-x64"
+      - name: Build
+        shell: bash
+        run: cmake --build build --target aseprite
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path artifact -Force | Out-Null
+          Copy-Item -Path build/bin/* -Destination artifact -Recurse -Force
+          Get-ChildItem artifact | Select-Object Name,Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aseprite-v1.3.18.6-windows-x64
+          path: artifact
+          if-no-files-found: error
+          compression-level: 6
